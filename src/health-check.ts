@@ -5,6 +5,7 @@
  */
 
 import type { Env } from "./types";
+import { executeCode } from "./code-exec";
 
 interface ProbeResult {
   provider: string;
@@ -73,19 +74,20 @@ async function probeE2B(env: Env): Promise<ProbeResult> {
   if (!env.E2B_API_KEY) return { provider: "E2B", status: "missing_key" };
   const t0 = Date.now();
   try {
-    // E2B has a templates listing endpoint that's cheap and auth-gated.
-    const res = await withTimeout(
-      fetch("https://api.e2b.dev/templates", {
-        method: "GET",
-        headers: { "X-API-Key": env.E2B_API_KEY },
-      }),
-    );
+    // Real end-to-end probe: create a sandbox and run `echo ok`.
+    // This catches both auth failures AND sandbox-routing failures (the issues
+    // a fake probe like GET /templates would miss).
+    const result = await withTimeout(executeCode(env, "echo ok", "bash"));
     const ms = Date.now() - t0;
-    if (!res.ok && res.status !== 404) {
-      return { provider: "E2B", status: "error", latency_ms: ms, detail: `HTTP ${res.status}` };
+    if (result.error || result.exit_code !== 0 || !result.stdout.includes("ok")) {
+      return {
+        provider: "E2B",
+        status: "error",
+        latency_ms: ms,
+        detail: result.error || `exit ${result.exit_code}: ${result.stderr.slice(0, 100)}`,
+      };
     }
-    // 200 or 404 both mean the key authenticated (404 = no templates listed).
-    return { provider: "E2B", status: "ok", latency_ms: ms, detail: "authenticated" };
+    return { provider: "E2B", status: "ok", latency_ms: ms, detail: `sandbox round-trip in ${result.duration_ms}ms` };
   } catch (e) {
     return { provider: "E2B", status: "error", latency_ms: Date.now() - t0, detail: String(e) };
   }

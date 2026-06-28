@@ -1,17 +1,26 @@
 /**
- * Code execution via E2B sandbox. Gemma 4 writes code, we run it in an
- * isolated E2B sandbox, results flow back. Enables a real "coding agent"
- * pattern: write → execute → debug → fix loop.
+ * Code execution via E2B sandboxes.
  *
- * Uses E2B's REST API directly (no SDK — Cloudflare Workers can't run it).
+ * E2B's process service is gRPC over Connect-protocol (not REST). From a
+ * Cloudflare Worker we hit it as Connect-streaming HTTP/1.1+JSON:
+ *
+ *   1. POST https://api.e2b.app/sandboxes  → {sandboxID, envdAccessToken, domain}
+ *   2. POST https://49983-{sandboxID}.{domain}/process.Process/Start
+ *      Content-Type: application/connect+json
+ *      X-Access-Token: <envdAccessToken>
+ *      Body: JSON-encoded StartRequest
+ *   3. Read Connect-streaming frames: [1-byte flag][4-byte big-endian length][N bytes JSON]
+ *   4. DELETE https://api.e2b.app/sandboxes/{sandboxID} to tear down
  */
 
 import type { Env } from "./types";
 import type { ToolDef } from "./subagent";
 import { askCerebras } from "./subagent";
 
-const E2B_API = "https://api.e2b.dev";
-const TEMPLATE_PYTHON = "base"; // E2B default Python sandbox template
+const E2B_API = "https://api.e2b.app";
+const ENVD_PORT = 49983;
+const DEFAULT_TEMPLATE = "base"; // standard Python+linux template
+const DEFAULT_TIMEOUT_S = 60;
 
 export interface ExecutionResult {
   stdout: string;
@@ -23,27 +32,22 @@ export interface ExecutionResult {
 
 interface SandboxCreate {
   sandboxID: string;
-  clientID?: string;
+  envdAccessToken?: string;
+  domain?: string | null;
 }
 
-/** Create an ephemeral E2B sandbox. */
-async function createSandbox(apiKey: string): Promise<string> {
+async function createSandbox(apiKey: string): Promise<SandboxCreate> {
   const res = await fetch(`${E2B_API}/sandboxes`, {
     method: "POST",
-    headers: {
-      "X-API-Key": apiKey,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ templateID: TEMPLATE_PYTHON, timeout: 60 }),
+    headers: { "X-API-Key": apiKey, "Content-Type": "application/json" },
+    body: JSON.stringify({ templateID: DEFAULT_TEMPLATE, timeout: DEFAULT_TIMEOUT_S }),
   });
   if (!res.ok) {
     throw new Error(`E2B sandbox create failed (${res.status}): ${(await res.text()).slice(0, 200)}`);
   }
-  const data = (await res.json()) as SandboxCreate;
-  return data.sandboxID;
+  return (await res.json()) as SandboxCreate;
 }
 
-/** Tear down a sandbox so we don't leak resources. */
 async function killSandbox(apiKey: string, sandboxID: string): Promise<void> {
   await fetch(`${E2B_API}/sandboxes/${sandboxID}`, {
     method: "DELETE",
@@ -52,10 +56,60 @@ async function killSandbox(apiKey: string, sandboxID: string): Promise<void> {
 }
 
 /**
- * Run code in an E2B sandbox. Supports python and bash.
- * Uses the v2 process-exec endpoint which is HTTP-based.
+ * Parse Connect-protocol streaming framing.
+ *
+ * Each frame: [1-byte flag][4-byte big-endian length][N bytes payload].
+ * Flag bit 0x02 set → end-of-stream marker (trailers payload).
  */
-export async function executeCode(env: Env, code: string, language: "python" | "bash" = "python"): Promise<ExecutionResult> {
+async function* readConnectStream(
+  body: ReadableStream<Uint8Array>,
+): AsyncGenerator<{ flag: number; payload: any }> {
+  const reader = body.getReader();
+  const chunks: number[] = [];
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (value) for (const b of value) chunks.push(b);
+
+    while (chunks.length >= 5) {
+      const flag = chunks[0];
+      const length = (chunks[1] << 24) | (chunks[2] << 16) | (chunks[3] << 8) | chunks[4];
+      if (chunks.length < 5 + length) break;
+      const payloadBytes = new Uint8Array(length);
+      for (let i = 0; i < length; i++) payloadBytes[i] = chunks[5 + i];
+      chunks.splice(0, 5 + length);
+      let payload: any = null;
+      if (length > 0) {
+        try {
+          payload = JSON.parse(new TextDecoder().decode(payloadBytes));
+        } catch {
+          payload = { raw: new TextDecoder().decode(payloadBytes) };
+        }
+      }
+      yield { flag, payload };
+    }
+
+    if (done) break;
+  }
+}
+
+interface StartResponseEvent {
+  event?: {
+    start?: { pid?: number };
+    data?: { stdout?: string; stderr?: string; pty?: string };
+    end?: { exitCode?: number; exited?: boolean; status?: string; error?: string };
+    keepalive?: unknown;
+  };
+}
+
+/**
+ * Run code in an E2B sandbox. Supports python and bash.
+ */
+export async function executeCode(
+  env: Env,
+  code: string,
+  language: "python" | "bash" = "python",
+): Promise<ExecutionResult> {
   const apiKey = env.E2B_API_KEY;
   if (!apiKey) {
     return {
@@ -68,37 +122,67 @@ export async function executeCode(env: Env, code: string, language: "python" | "
   }
 
   const t0 = Date.now();
-  let sandboxID: string | null = null;
+  let sandbox: SandboxCreate | null = null;
+
   try {
-    sandboxID = await createSandbox(apiKey);
+    sandbox = await createSandbox(apiKey);
+    const accessToken = sandbox.envdAccessToken;
+    const domain = sandbox.domain || "e2b.app";
+    const url = `https://${ENVD_PORT}-${sandbox.sandboxID}.${domain}/process.Process/Start`;
 
-    const cmd =
+    const startReq =
       language === "bash"
-        ? code
-        : `python3 -c ${JSON.stringify(code)}`;
+        ? { process: { cmd: "/bin/sh", args: ["-c", code], envs: {} }, stdin: false }
+        : { process: { cmd: "python3", args: ["-c", code], envs: {} }, stdin: false };
 
-    // E2B's "processes" endpoint runs a command and streams back stdout/stderr.
-    const runRes = await fetch(`https://${sandboxID}.e2b.dev/processes`, {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/connect+json",
+      "Connect-Protocol-Version": "1",
+      Accept: "application/connect+json",
+    };
+    if (accessToken) headers["X-Access-Token"] = accessToken;
+
+    const res = await fetch(url, {
       method: "POST",
-      headers: { "X-API-Key": apiKey, "Content-Type": "application/json" },
-      body: JSON.stringify({ cmd, envs: {} }),
+      headers,
+      body: JSON.stringify(startReq),
     });
 
-    if (!runRes.ok) {
-      throw new Error(`E2B process start failed (${runRes.status}): ${(await runRes.text()).slice(0, 200)}`);
+    if (!res.ok) {
+      const txt = await res.text().catch(() => "");
+      throw new Error(`envd Start failed (${res.status}): ${txt.slice(0, 200)}`);
+    }
+    if (!res.body) throw new Error("envd returned empty stream body");
+
+    let stdout = "";
+    let stderr = "";
+    let exitCode = 0;
+    let errorMsg: string | undefined;
+
+    for await (const { flag, payload } of readConnectStream(res.body)) {
+      // End-of-stream marker carries trailers; ignore for output assembly.
+      if ((flag & 0x02) !== 0) {
+        // payload may contain `error` field for Connect errors
+        if (payload?.error) errorMsg = String(payload.error.message || JSON.stringify(payload.error));
+        break;
+      }
+      const ev = (payload as StartResponseEvent)?.event;
+      if (!ev) continue;
+      if (ev.data?.stdout) stdout += ev.data.stdout;
+      if (ev.data?.stderr) stderr += ev.data.stderr;
+      if (ev.data?.pty) stdout += ev.data.pty;
+      if (ev.end) {
+        exitCode = ev.end.exitCode ?? exitCode;
+        if (ev.end.error) errorMsg = ev.end.error;
+      }
     }
 
-    const runData = (await runRes.json()) as {
-      stdout?: string;
-      stderr?: string;
-      exitCode?: number;
-    };
-
     return {
-      stdout: (runData.stdout || "").slice(0, 8000),
-      stderr: (runData.stderr || "").slice(0, 4000),
-      exit_code: runData.exitCode ?? 0,
+      stdout: stdout.slice(0, 32_000),
+      stderr: stderr.slice(0, 8_000),
+      exit_code: exitCode,
       duration_ms: Date.now() - t0,
+      error: errorMsg,
     };
   } catch (e) {
     return {
@@ -109,7 +193,7 @@ export async function executeCode(env: Env, code: string, language: "python" | "
       error: e instanceof Error ? e.message : String(e),
     };
   } finally {
-    if (sandboxID) await killSandbox(apiKey, sandboxID);
+    if (sandbox?.sandboxID) await killSandbox(apiKey, sandbox.sandboxID);
   }
 }
 
@@ -122,13 +206,17 @@ export const EXECUTE_CODE_TOOL: ToolDef = {
   function: {
     name: "execute_code",
     description:
-      "Run code in an isolated E2B sandbox and get stdout/stderr back. Use to verify " +
-      "calculations, test snippets, manipulate data, or check outputs. Python is the " +
-      "default; pass language='bash' for shell commands. Sandbox is ephemeral.",
+      "Run code in an isolated E2B Python sandbox and get stdout/stderr back. The 'code' " +
+      "field must be Python source (or shell script if language='bash') — NOT a tool name or " +
+      "command name. Use to verify calculations, test snippets, manipulate data, or check " +
+      "outputs. Sandbox is ephemeral and torn down after each call.",
     parameters: {
       type: "object",
       properties: {
-        code: { type: "string", description: "The code to execute" },
+        code: {
+          type: "string",
+          description: "Python or bash source code to execute (e.g. 'print(2+2)' or 'ls -la')",
+        },
         language: { type: "string", enum: ["python", "bash"], description: "Language (default python)" },
       },
       required: ["code"],
