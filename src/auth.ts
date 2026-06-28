@@ -4,6 +4,7 @@
  */
 
 import type { Env } from "./types";
+import { base64ToBytes, loadArtifact } from "./artifacts";
 import { loginPage, landingPage } from "./login-page";
 
 type OAuthReq = Awaited<ReturnType<Env["OAUTH_PROVIDER"]["parseAuthRequest"]>>;
@@ -26,6 +27,20 @@ function safeEqual(a: string, b: string): boolean {
 export const AuthHandler = {
   async fetch(request: Request, env: Env, _ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+
+    if (url.pathname.startsWith("/artifact/") && request.method === "GET") {
+      const id = url.pathname.slice("/artifact/".length);
+      const artifact = await loadArtifact(env, id);
+      if (!artifact) return new Response("Artifact not found or expired.", { status: 404 });
+      const body = artifact.encoding === "base64" ? base64ToBytes(artifact.content) : artifact.content;
+      return new Response(body, {
+        headers: {
+          "content-type": artifact.mime_type,
+          "content-disposition": `attachment; filename="${artifact.filename.replace(/"/g, "")}"`,
+          "cache-control": "private, max-age=300",
+        },
+      });
+    }
 
     if (url.pathname === "/authorize" && request.method === "GET") {
       let oauthReqInfo: OAuthReq;

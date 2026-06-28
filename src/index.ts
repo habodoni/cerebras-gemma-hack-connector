@@ -2,12 +2,16 @@
  * Cerebras Gemma 4 MCP Connector — remote MCP server on Cloudflare Workers.
  *
  * Claude/ChatGPT connects over OAuth, then calls these tools:
- *   - delegate:  ask_cerebras, ask_cerebras_batch  (offload work to Gemma 4 31B on Cerebras)
- *   - search:    web_search                         (Gemma 4 searches the web via Exa)
- *   - vision:    analyze_image                      (Gemma 4 multimodal image analysis)
- *   - memory:    list_categories, read_records, add_record, update_record,
- *                search_memory, create_category     (D1 "spreadsheet brain")
- *   - privacy:   sanitized_query                    (answer from private rows without leaking)
+ *   - multi-agent:  orchestrate, research_swarm, debate, code_crew, list_specialists
+ *   - code exec:    execute_code, code_agent          (E2B sandbox)
+ *   - artifacts:    create_artifact, generate_artifact (downloadable files incl. PPTX)
+ *   - delegate:     ask_cerebras, ask_cerebras_batch, stream_fast
+ *   - search:       web_search                         (Gemma 4 searches via Exa)
+ *   - vision:       analyze_image                      (Gemma 4 multimodal)
+ *   - demo:         benchmark_speed                    (3-way: Cerebras vs OpenAI vs OpenRouter)
+ *   - memory:       list_categories, read_records, add_record, update_record,
+ *                   search_memory, create_category     (D1 "spreadsheet brain")
+ *   - privacy:      sanitized_query
  *
  * Powered by Cerebras ultra-fast inference — Gemma 4 31B at thousands of tokens/sec.
  */
@@ -30,6 +34,7 @@ import { allTools, createToolExecutor } from "./web-search";
 import { benchmark } from "./benchmark";
 import { orchestrate, researchSwarm, debate, codeCrew, streamWithTTFT, SPECIALISTS } from "./orchestrator";
 import { executeCode, codeAgent } from "./code-exec";
+import { generateArtifact, saveArtifact } from "./artifacts";
 
 type ToolResult = { content: Array<{ type: "text"; text: string }>; isError?: boolean };
 
@@ -420,6 +425,66 @@ export class SafeAgentMCP extends McpAgent<Env, Record<string, never>, Props> {
     );
 
     this.server.tool(
+      "create_artifact",
+      "Create a downloadable file artifact from provided content. Use this when the user " +
+        "asks for a file, document, CSV, JSON, markdown, code file, script, or other output " +
+        "that should be returned as a short download link instead of typed into chat.",
+      {
+        filename: z.string().describe("Filename to show on download, e.g. report.md or data.csv"),
+        content: z.string().describe("The full file content to store"),
+        mime_type: z.string().optional().describe("MIME type, e.g. text/markdown; charset=utf-8"),
+      },
+      async ({ filename, content, mime_type }) => {
+        try {
+          return ok(
+            await saveArtifact(this.env, {
+              filename,
+              content,
+              mimeType: mime_type,
+              requestUrl: this.env.PUBLIC_BASE_URL,
+            }),
+          );
+        } catch (e) {
+          return err(`create_artifact failed: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      },
+    );
+
+    this.server.tool(
+      "generate_artifact",
+      "Generate a downloadable file artifact with Cerebras Gemma 4, optionally using E2B " +
+        "to run Python that produces text-like file content. If filename ends in .pptx, " +
+        "the connector creates a real PowerPoint file directly and returns a download link. " +
+        "Use this instead of long chat output " +
+        "for generated files, datasets, markdown reports, code files, CSV/JSON, or scripts. " +
+        "Returns a short download URL plus a preview.",
+      {
+        prompt: z.string().describe("Description of the file to generate"),
+        filename: z.string().describe("Filename to show on download, e.g. demo-plan.md or output.csv"),
+        mime_type: z.string().optional().describe("MIME type, e.g. text/csv; charset=utf-8"),
+        use_e2b: z.boolean().optional().describe("Use E2B Python execution to generate the file content"),
+      },
+      async ({ prompt, filename, mime_type, use_e2b }) => {
+        const sub = this.tenantId();
+        try {
+          await assertWithinCaps(this.env, this.env.DB, sub, prompt.length);
+          const result = await generateArtifact(this.env, {
+            prompt,
+            filename,
+            mimeType: mime_type,
+            useE2B: use_e2b === true,
+            requestUrl: this.env.PUBLIC_BASE_URL,
+          });
+          await recordUsage(this.env.DB, sub, 1, estimateTokens(prompt, undefined, result.preview));
+          return ok(result);
+        } catch (e) {
+          if (e instanceof CapExceededError) return err(e.message);
+          return err(`generate_artifact failed: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      },
+    );
+
+    this.server.tool(
       "list_specialists",
       "List the available specialist roles you can dispatch via the `orchestrate` tool, " +
         "with their personas.",
@@ -431,9 +496,11 @@ export class SafeAgentMCP extends McpAgent<Env, Record<string, never>, Props> {
 
     this.server.tool(
       "benchmark_speed",
-      "Run the SAME prompt on Cerebras Gemma 4 31B AND OpenAI GPT-4o-mini in parallel, " +
-        "then report the side-by-side latency, tokens/sec, and the Cerebras speedup factor. " +
-        "Use this to demonstrate Cerebras' ultra-fast inference advantage in demos.",
+      "Run the SAME prompt on Cerebras Gemma 4 31B, OpenAI GPT-4o-mini, AND OpenRouter " +
+        "(GPU-hosted Gemma 2 27B) in parallel, then report side-by-side latency, tokens/sec, " +
+        "and the Cerebras speedup vs. each baseline. The OpenRouter Gemma comparison isolates " +
+        "the Cerebras hardware advantage (same model family, different chip). Use this to " +
+        "demonstrate Cerebras' ultra-fast inference advantage in demos.",
       {
         prompt: z.string().describe("The prompt to send to both providers"),
       },

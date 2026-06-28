@@ -2,6 +2,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "cerebras-connector",
   "main": "src/index.ts",
+  "account_id": "68d69f8b9cf68146fb429e8156733722",
   "compatibility_date": "2025-06-01",
   "compatibility_flags": ["nodejs_compat"],
 
@@ -13,7 +14,7 @@
   // OAuth token/state storage.
   // Fill "id" after: npx wrangler kv namespace create OAUTH_KV
   "kv_namespaces": [
-    { "binding": "OAUTH_KV", "id": "REPLACE_WITH_YOUR_KV_ID" }
+    { "binding": "OAUTH_KV", "id": "d6e129bf7e514fa0bdbd5226b31a4867" }
   ],
 
   // D1 SQLite for memory + usage tracking.
@@ -22,7 +23,7 @@
     {
       "binding": "DB",
       "database_name": "cerebras-connector-db",
-      "database_id": "REPLACE_WITH_YOUR_D1_ID"
+      "database_id": "8a7402d7-c5dc-4875-8c78-d9c477069d64"
     }
   ],
 
@@ -36,6 +37,7 @@
     "CEREBRAS_BASE_URL": "https://api.cerebras.ai/v1",
     "CEREBRAS_MODEL": "gemma-4-31b",
     "CEREBRAS_REASONING_EFFORT": "none",
+    "PUBLIC_BASE_URL": "https://cerebras-connector.hussamali04.workers.dev",
     "SUB_AGENT_TIMEOUT_MS": "60000",
     "SUB_AGENT_BATCH_CONCURRENCY": "5",
 

@@ -24,6 +24,7 @@ export interface Env {
   SUB_AGENT_TIMEOUT_MS?: string;
   SUB_AGENT_BATCH_CONCURRENCY?: string;
   CEREBRAS_REASONING_EFFORT?: string; // "none" | "low" | "medium" | "high"
+  PUBLIC_BASE_URL?: string;
 
   // --- per-tenant caps (fail-closed) ---
   CAP_DAILY_CALLS?: string;
