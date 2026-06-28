@@ -70,10 +70,30 @@ Demo-worthy tools:
 - `orchestrate`
 - `research_swarm`
 - `code_agent`
-- `generate_artifact`
+- `generate_artifact` (now supports many file types — see below)
 - `create_artifact`
+- `list_artifact_formats`
 - `analyze_image`
 - `ask_cerebras`
+
+`generate_artifact` file-format router:
+
+- **Native (Worker builds the file directly, sub-second):**
+  - `.pptx`, `.docx`, `.xlsx` — built from raw OOXML in the Worker
+  - `.md`, `.csv`, `.tsv`, `.json`, `.yaml`, `.xml`, `.html`, `.css`, `.svg`
+  - All source code (`.py`, `.js`, `.ts`, `.go`, `.rs`, etc.)
+- **E2B Python pipeline (~2–5s, full sandbox):**
+  - Images: `.pdf` (reportlab), `.png` / `.jpg` / `.gif` / `.webp` / `.bmp` (Pillow)
+  - Audio: `.wav` (stdlib), `.mp3` / `.ogg` (pydub + ffmpeg)
+  - Archives: `.zip`, `.tar`, `.gz`
+  - Video: `.mp4`, `.webm`, `.mov` (moviepy / ffmpeg)
+  - Gemma writes Python that prints base64 to stdout; the Worker decodes and stores as
+    a binary artifact in KV.
+
+E2B is on the paid tier, so binary and video formats are fully supported — no need
+to dodge them in demos.
+
+Call `list_artifact_formats` to introspect the full list at runtime.
 
 Important URL for MCP clients:
 

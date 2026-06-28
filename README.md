@@ -41,6 +41,25 @@ work:
 | `code_agent` | Autonomous coder: Gemma writes code → runs it → sees real output → debugs → reports. Write-run-debug loop at Cerebras speed. |
 | `code_executor` specialist | Available to `orchestrate` — Gemma agent that uses execute_code aggressively to verify any claim. |
 
+**Artifacts — downloadable files (Gemma 4 makes real files)**
+| Tool | What it does |
+|---|---|
+| `create_artifact` | Stash provided content into KV; return a short `/artifact/:id` download URL. |
+| `generate_artifact` | Gemma 4 builds a file from your prompt and returns a download link. **Smart router by extension** (see below). |
+| `list_artifact_formats` | Inspect every supported format grouped by build path. |
+
+**Supported file formats:**
+- **Native fast path — Worker builds the file directly:**
+  - **Office docs:** `.pptx`, `.docx`, `.xlsx` — built directly from raw OOXML (zip + XML in the Worker)
+  - **Text-like:** `.md`, `.csv`, `.tsv`, `.json`, `.yaml`, `.xml`, `.html`, `.css`, `.svg`, `.txt`, `.rtf`, `.tex`
+  - **Source code:** `.py`, `.js`, `.ts`, `.tsx`, `.jsx`, `.go`, `.rs`, `.java`, `.c`, `.cpp`, `.h`, `.sh`, `.sql`, `.toml`, `.ini` and more
+- **E2B Python path — Gemma writes Python → sandbox executes → real binary file:**
+  - **Images:** `.pdf` (reportlab), `.png` / `.jpg` / `.gif` / `.webp` / `.bmp` / `.ico` (Pillow)
+  - **Audio:** `.wav` (stdlib), `.mp3` / `.ogg` (pydub + ffmpeg)
+  - **Archives:** `.zip`, `.tar`, `.gz`
+  - **Video:** `.mp4`, `.webm`, `.mov` (moviepy / ffmpeg) — animated GIFs and short clips
+  - Animated GIFs make the most visually impressive demo output
+
 **Single-agent + streaming**
 | Tool | What it does |
 |---|---|
@@ -96,7 +115,7 @@ npx wrangler d1 create cerebras-connector-db
 npx wrangler secret put CEREBRAS_API_KEY   # required
 npx wrangler secret put LOGIN_PASSWORD     # required
 npx wrangler secret put EXA_API_KEY        # optional — enables web_search
-npx wrangler secret put E2B_API_KEY        # optional — enables execute_code, code_agent
+npx wrangler secret put E2B_API_KEY        # optional — enables execute_code, code_agent, binary artifacts
 npx wrangler secret put OPENAI_API_KEY     # optional — enables benchmark vs GPT-4o-mini
 npx wrangler secret put OPENROUTER_API_KEY # optional — enables benchmark vs GPU Gemma
 
@@ -143,7 +162,10 @@ npx wrangler dev                  # http://localhost:8787
 4. **Code agent reveal:** "Use `code_agent` to find the sum of squares of all primes
    under 1000." → Gemma 4 writes Python, runs it in E2B, sees the actual number, reports.
    Whole loop in 1–2 seconds.
-5. **Multimodal flourish:** "Use `analyze_image` on [paste base64]." → Gemma 4 describes
+5. **Artifact reveal:** "Use `generate_artifact` to produce `cerebras-vs-gpu.pptx`, a
+   5-slide deck comparing Cerebras and GPU inference." → Worker builds a real PowerPoint
+   file natively (no E2B) and returns a short download URL in <1 second.
+6. **Multimodal flourish:** "Use `analyze_image` on [paste base64]." → Gemma 4 describes
    in milliseconds.
 
 ## Hackathon tracks
