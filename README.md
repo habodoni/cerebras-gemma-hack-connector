@@ -34,6 +34,13 @@ work:
 | `code_crew` | Security + performance + style reviewers attack the same code in parallel; tech-lead synthesizer produces a prioritized punch list. |
 | `list_specialists` | Inspect the available specialist roles + their personas. |
 
+**Code execution (E2B sandbox)**
+| Tool | What it does |
+|---|---|
+| `execute_code` | Run Python/bash in an isolated E2B sandbox. Returns stdout/stderr/exit_code. |
+| `code_agent` | Autonomous coder: Gemma writes code → runs it → sees real output → debugs → reports. Write-run-debug loop at Cerebras speed. |
+| `code_executor` specialist | Available to `orchestrate` — Gemma agent that uses execute_code aggressively to verify any claim. |
+
 **Single-agent + streaming**
 | Tool | What it does |
 |---|---|
@@ -46,7 +53,7 @@ work:
 **Demo + memory**
 | Tool | What it does |
 |---|---|
-| `benchmark_speed` | **Demo gold:** runs the same prompt on Cerebras + OpenAI GPT-4o-mini in parallel and reports the speedup factor. |
+| `benchmark_speed` | **Demo gold:** runs the same prompt on Cerebras + OpenAI GPT-4o-mini + OpenRouter (GPU Gemma) in parallel and reports the speedup factor for both baselines. |
 | Memory tools | `list_categories`, `read_records`, `add_record`, `update_record`, `search_memory`, `create_category` — D1-backed persistent memory. |
 | `sanitized_query` | Privacy gateway: answers from private memory without leaking raw rows. |
 
@@ -89,7 +96,9 @@ npx wrangler d1 create cerebras-connector-db
 npx wrangler secret put CEREBRAS_API_KEY   # required
 npx wrangler secret put LOGIN_PASSWORD     # required
 npx wrangler secret put EXA_API_KEY        # optional — enables web_search
-npx wrangler secret put OPENAI_API_KEY     # optional — enables benchmark_speed comparison
+npx wrangler secret put E2B_API_KEY        # optional — enables execute_code, code_agent
+npx wrangler secret put OPENAI_API_KEY     # optional — enables benchmark vs GPT-4o-mini
+npx wrangler secret put OPENROUTER_API_KEY # optional — enables benchmark vs GPU Gemma
 
 npx wrangler deploy
 ```
@@ -131,7 +140,10 @@ npx wrangler dev                  # http://localhost:8787
 3. **Research swarm:** "Use `research_swarm` to investigate: 'What are the leading
    approaches to reducing LLM hallucinations in 2026?'" → decomposer breaks into 4 angles,
    research agents hit the web in parallel, synthesizer returns cited answer in seconds.
-4. **Multimodal flourish:** "Use `analyze_image` on [paste base64]." → Gemma 4 describes
+4. **Code agent reveal:** "Use `code_agent` to find the sum of squares of all primes
+   under 1000." → Gemma 4 writes Python, runs it in E2B, sees the actual number, reports.
+   Whole loop in 1–2 seconds.
+5. **Multimodal flourish:** "Use `analyze_image` on [paste base64]." → Gemma 4 describes
    in milliseconds.
 
 ## Hackathon tracks

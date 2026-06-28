@@ -29,6 +29,7 @@ import { AuthHandler } from "./auth";
 import { allTools, createToolExecutor } from "./web-search";
 import { benchmark } from "./benchmark";
 import { orchestrate, researchSwarm, debate, codeCrew, streamWithTTFT, SPECIALISTS } from "./orchestrator";
+import { executeCode, codeAgent } from "./code-exec";
 
 type ToolResult = { content: Array<{ type: "text"; text: string }>; isError?: boolean };
 
@@ -364,6 +365,56 @@ export class SafeAgentMCP extends McpAgent<Env, Record<string, never>, Props> {
         } catch (e) {
           if (e instanceof CapExceededError) return err(e.message);
           return err(`stream_fast failed: ${String(e)}`);
+        }
+      },
+    );
+
+    // ---- Code execution (E2B sandbox) -----------------------------------------
+
+    this.server.tool(
+      "execute_code",
+      "Run code in an isolated E2B sandbox and get stdout/stderr back. Python is the " +
+        "default; pass language='bash' for shell commands. Sandbox is ephemeral and torn " +
+        "down after each call. Use for: verifying calculations, running data transformations, " +
+        "testing code snippets, or checking outputs before reporting them.",
+      {
+        code: z.string().describe("The code to execute"),
+        language: z.enum(["python", "bash"]).optional().describe("Language (default: python)"),
+      },
+      async ({ code, language }) => {
+        const sub = this.tenantId();
+        try {
+          await assertWithinCaps(this.env, this.env.DB, sub, code.length);
+          const result = await executeCode(this.env, code, language || "python");
+          await recordUsage(this.env.DB, sub, 1, estimateTokens(code, undefined, result.stdout));
+          return ok(result);
+        } catch (e) {
+          if (e instanceof CapExceededError) return err(e.message);
+          return err(`execute_code failed: ${String(e)}`);
+        }
+      },
+    );
+
+    this.server.tool(
+      "code_agent",
+      "An autonomous coding agent: Gemma 4 writes code, runs it in an E2B sandbox, sees " +
+        "the actual output, and iterates if the result is wrong. Returns the working code, " +
+        "every iteration the agent tried, and the verified output. Powered by Cerebras for " +
+        "near-instant write-run-debug loops.",
+      {
+        task: z.string().describe("The coding task or question to solve"),
+        max_iterations: z.number().int().min(1).max(5).optional().describe("Max debug iterations (1-5, default 3)"),
+      },
+      async ({ task, max_iterations }) => {
+        const sub = this.tenantId();
+        try {
+          await assertWithinCaps(this.env, this.env.DB, sub, task.length);
+          const result = await codeAgent(this.env, task, max_iterations || 3);
+          await recordUsage(this.env.DB, sub, result.iterations.length + 1, estimateTokens(JSON.stringify(result)));
+          return ok(result);
+        } catch (e) {
+          if (e instanceof CapExceededError) return err(e.message);
+          return err(`code_agent failed: ${String(e)}`);
         }
       },
     );

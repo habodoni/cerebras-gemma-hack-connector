@@ -14,7 +14,9 @@ export interface Env {
   LOGIN_PASSWORD?: string;
   CEREBRAS_API_KEY: string;
   EXA_API_KEY?: string;
-  OPENAI_API_KEY?: string; // optional, only for the benchmark/comparison tool
+  OPENAI_API_KEY?: string; // optional, benchmark comparison
+  OPENROUTER_API_KEY?: string; // optional, benchmark comparison
+  E2B_API_KEY?: string; // optional, enables code_execute and code_agent
 
   // --- sub-agent config ---
   CEREBRAS_BASE_URL?: string;

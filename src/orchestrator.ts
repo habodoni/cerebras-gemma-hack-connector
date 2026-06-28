@@ -12,6 +12,7 @@
 import type { Env } from "./types";
 import { askCerebras, askCerebrasStream, type ChatResult } from "./subagent";
 import { allTools, createToolExecutor } from "./web-search";
+import { EXECUTE_CODE_TOOL, createCodeExecTool } from "./code-exec";
 
 // ============================================================================
 // Specialist roles — system prompts that shape each Gemma instance into a role.
@@ -48,6 +49,10 @@ export const SPECIALISTS: Record<string, string> = {
   style_reviewer:
     "You are a senior code reviewer focused on style and maintainability. Flag naming, " +
     "structure, abstraction, and readability issues. Reference language idioms.",
+  code_executor:
+    "You are an executing engineer with a real Python sandbox. Use execute_code aggressively " +
+    "to verify ANY claim you'd otherwise have to assume. Run, observe, iterate, then report " +
+    "the verified result alongside the code that produced it.",
 };
 
 export type SpecialistRole = keyof typeof SPECIALISTS;
@@ -83,7 +88,7 @@ export interface OrchestrateResult {
 
 const PLANNER_PROMPT = `You are a multi-agent orchestrator. Given a user goal, decompose it into 2–5 parallel subtasks, each assigned to ONE specialist role.
 
-Available roles: researcher, coder, critic, writer, analyzer, planner, security_reviewer, perf_reviewer, style_reviewer.
+Available roles: researcher, coder, critic, writer, analyzer, planner, security_reviewer, perf_reviewer, style_reviewer, code_executor.
 
 Output STRICT JSON only — no prose, no markdown fences:
 {"subtasks":[{"role":"<role>","task":"<specific instruction to that specialist>"}]}
@@ -111,12 +116,27 @@ function extractJSON(text: string): any {
 async function runSpecialist(env: Env, role: string, task: string, withTools: boolean): Promise<AgentRun> {
   const system = SPECIALISTS[role] || `You are a ${role}. Complete the assigned task precisely.`;
   const t0 = Date.now();
+
+  let tools = withTools ? allTools() : undefined;
+  let toolExecutor = withTools ? createToolExecutor(env) : undefined;
+
+  if (role === "code_executor") {
+    const codeExec = createCodeExecTool(env);
+    tools = [EXECUTE_CODE_TOOL, ...(withTools ? allTools() : [])];
+    const webExec = withTools ? createToolExecutor(env) : null;
+    toolExecutor = async (name, args) => {
+      if (name === "execute_code") return codeExec(args);
+      if (webExec) return webExec(name, args);
+      return JSON.stringify({ error: `unknown tool ${name}` });
+    };
+  }
+
   try {
     const result = await askCerebras(env, {
       prompt: task,
       system,
-      tools: withTools ? allTools() : undefined,
-      toolExecutor: withTools ? createToolExecutor(env) : undefined,
+      tools,
+      toolExecutor,
     });
     return {
       role,

@@ -1,11 +1,20 @@
 # Local-dev secrets for `wrangler dev`. Copy to `.dev.vars` (gitignored) and fill in.
 # In production these are set with `npx wrangler secret put <NAME>` instead.
 
-# The single password you'll type when Claude asks you to sign in to the connector.
+# REQUIRED — connector sign-in password (you type this in Claude)
 LOGIN_PASSWORD=choose-a-strong-password
 
-# Your Cerebras API key (get from https://cloud.cerebras.ai)
-CEREBRAS_API_KEY=your-cerebras-api-key
+# REQUIRED — Cerebras API key (get from https://cloud.cerebras.ai)
+CEREBRAS_API_KEY=csk-...
 
-# Exa web search API key (optional, enables web_search tool)
-EXA_API_KEY=your-exa-api-key
+# OPTIONAL — Exa search API key (enables web_search, research_swarm)
+EXA_API_KEY=
+
+# OPTIONAL — E2B sandbox API key (enables execute_code, code_agent, code_executor specialist)
+E2B_API_KEY=
+
+# OPTIONAL — OpenAI API key (enables benchmark_speed vs GPT-4o-mini)
+OPENAI_API_KEY=
+
+# OPTIONAL — OpenRouter API key (enables benchmark_speed 3-way vs GPU-hosted Gemma)
+OPENROUTER_API_KEY=
