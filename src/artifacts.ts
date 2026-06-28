@@ -836,6 +836,82 @@ export async function generateArtifact(
   };
 }
 
+// ============================================================================
+// generate_chart — convenience wrapper for matplotlib charts via E2B
+// ============================================================================
+
+const CHART_KINDS = ["bar", "line", "scatter", "pie", "histogram", "box", "heatmap", "area", "auto"] as const;
+export type ChartKind = (typeof CHART_KINDS)[number];
+
+export async function generateChart(
+  env: Env,
+  input: {
+    description: string;
+    kind?: ChartKind;
+    filename?: string;
+    requestUrl?: string;
+  },
+): Promise<ArtifactResult & { generated_by: string; chart_kind: string; execution: unknown }> {
+  const filename = input.filename || "chart.png";
+  const fileExt = ext(filename) || "png";
+  if (!["png", "jpg", "jpeg", "svg", "pdf"].includes(fileExt)) {
+    throw new Error(`Chart filename must end in .png, .jpg, .svg, or .pdf (got .${fileExt}).`);
+  }
+
+  const kindHint = input.kind && input.kind !== "auto"
+    ? `Use a ${input.kind} chart.`
+    : "Pick the chart type that best fits the data (bar, line, scatter, pie, histogram, etc.).";
+
+  const isSvg = fileExt === "svg";
+  const codePrompt =
+    `Write a Python 3 program that uses matplotlib to render a chart from this description, then prints the ${fileExt.toUpperCase()} ` +
+    `bytes as base64 to stdout. ${kindHint}\n\n` +
+    `Template:\n` +
+    `import matplotlib\nmatplotlib.use("Agg")\nimport matplotlib.pyplot as plt\n` +
+    `import io, base64, sys\n` +
+    `fig, ax = plt.subplots(figsize=(8, 5), dpi=130)\n` +
+    `# ... build the chart on ax ...\n` +
+    `ax.set_title("...")\n` +
+    `plt.tight_layout()\n` +
+    `buf = io.BytesIO()\n` +
+    `fig.savefig(buf, format="${isSvg ? "svg" : fileExt}", bbox_inches="tight")\n` +
+    `sys.stdout.write(base64.b64encode(buf.getvalue()).decode())\n\n` +
+    `Style: clean, modern, white background, readable labels. Include a title and axis labels. ` +
+    `Use a sensible palette. If you need data, invent a small realistic dataset that fits the description.\n\n` +
+    `CHART DESCRIPTION:\n${input.description}`;
+
+  const codeResult = await askCerebras(env, {
+    prompt: codePrompt,
+    system:
+      "You generate matplotlib chart code that prints base64-encoded image bytes to stdout. " +
+      "Output ONLY Python code — no markdown fences, no commentary. Always use matplotlib.use('Agg') " +
+      "before importing pyplot. Always end with sys.stdout.write(base64.b64encode(buf.getvalue()).decode()).",
+  });
+  const code = stripMarkdownFence(codeResult.content);
+  const execution = await executeCode(env, code, "python");
+  if (execution.error || execution.exit_code !== 0) {
+    throw new Error(
+      `Chart generation failed: ${execution.error || execution.stderr || `exit ${execution.exit_code}`}`,
+    );
+  }
+  const b64 = execution.stdout.trim();
+  if (!b64) throw new Error("Chart generation produced no output.");
+  const bytes = base64ToBytes(b64);
+
+  return {
+    ...(await saveBinaryArtifact(env, {
+      filename,
+      mimeType: inferMime(filename),
+      bytes,
+      requestUrl: input.requestUrl,
+      preview: `Chart (${input.kind || "auto"}) — ${bytes.length} bytes`,
+    })),
+    generated_by: "cerebras_gemma_4_plus_matplotlib",
+    chart_kind: input.kind || "auto",
+    execution: { exit_code: execution.exit_code, duration_ms: execution.duration_ms },
+  };
+}
+
 /** Inspect the supported file types — for the list_artifact_formats tool. */
 export function listArtifactFormats() {
   return {

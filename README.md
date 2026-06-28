@@ -47,6 +47,12 @@ work:
 | `create_artifact` | Stash provided content into KV; return a short `/artifact/:id` download URL. |
 | `generate_artifact` | Gemma 4 builds a file from your prompt and returns a download link. **Smart router by extension** (see below). |
 | `list_artifact_formats` | Inspect every supported format grouped by build path. |
+| `generate_chart` | One-shot chart generator: Gemma + matplotlib → real PNG/SVG/PDF. Pass a description + optional chart kind. |
+
+**Ops + diagnostics**
+| Tool | What it does |
+|---|---|
+| `health_check` | Probe every provider (Cerebras, Exa, E2B, OpenAI, OpenRouter) in parallel. Returns per-provider status + latency + overall verdict. Run before demos. |
 
 **Supported file formats:**
 - **Native fast path — Worker builds the file directly:**
@@ -165,8 +171,13 @@ npx wrangler dev                  # http://localhost:8787
 5. **Artifact reveal:** "Use `generate_artifact` to produce `cerebras-vs-gpu.pptx`, a
    5-slide deck comparing Cerebras and GPU inference." → Worker builds a real PowerPoint
    file natively (no E2B) and returns a short download URL in <1 second.
-6. **Multimodal flourish:** "Use `analyze_image` on [paste base64]." → Gemma 4 describes
+6. **Chart reveal:** "Use `generate_chart` to produce a bar chart of tokens/sec for
+   Cerebras (3200), OpenRouter (180), and OpenAI (90)." → Gemma writes matplotlib code,
+   E2B renders it, you get a real PNG download in 2–3 seconds.
+7. **Multimodal flourish:** "Use `analyze_image` on [paste base64]." → Gemma 4 describes
    in milliseconds.
+
+> **Pre-demo:** run `health_check` once. If anything is red, you'll know before you hit record.
 
 ## Hackathon tracks
 

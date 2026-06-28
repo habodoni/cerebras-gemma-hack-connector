@@ -75,6 +75,8 @@ Demo-worthy tools:
 - `list_artifact_formats`
 - `analyze_image`
 - `ask_cerebras`
+- `generate_chart` (Gemma + matplotlib → PNG/SVG/PDF via E2B)
+- `health_check` (probes all providers, run before demos)
 
 `generate_artifact` file-format router:
 

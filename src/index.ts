@@ -34,7 +34,8 @@ import { allTools, createToolExecutor } from "./web-search";
 import { benchmark } from "./benchmark";
 import { orchestrate, researchSwarm, debate, codeCrew, streamWithTTFT, SPECIALISTS } from "./orchestrator";
 import { executeCode, codeAgent } from "./code-exec";
-import { generateArtifact, saveArtifact, listArtifactFormats } from "./artifacts";
+import { generateArtifact, saveArtifact, listArtifactFormats, generateChart } from "./artifacts";
+import { healthCheck } from "./health-check";
 
 type ToolResult = { content: Array<{ type: "text"; text: string }>; isError?: boolean };
 
@@ -482,6 +483,46 @@ export class SafeAgentMCP extends McpAgent<Env, Record<string, never>, Props> {
           return err(`generate_artifact failed: ${e instanceof Error ? e.message : String(e)}`);
         }
       },
+    );
+
+    this.server.tool(
+      "generate_chart",
+      "Generate a real chart image with Gemma 4 + matplotlib via E2B. Pass a description of " +
+        "the chart and (optionally) a kind. Returns a download URL for the rendered PNG/SVG/PDF. " +
+        "Perfect for data visualizations, dashboards, demo screenshots. Examples: " +
+        "'bar chart of Q1-Q4 revenue 120, 150, 175, 210', 'scatter of GDP vs life expectancy for 20 countries'.",
+      {
+        description: z.string().describe("Plain-English description of the chart and the data"),
+        kind: z.enum(["bar", "line", "scatter", "pie", "histogram", "box", "heatmap", "area", "auto"]).optional()
+          .describe("Chart type (default: auto — Gemma picks)"),
+        filename: z.string().optional().describe("Output filename, e.g. revenue.png (default: chart.png)"),
+      },
+      async ({ description, kind, filename }) => {
+        const sub = this.tenantId();
+        try {
+          await assertWithinCaps(this.env, this.env.DB, sub, description.length);
+          const result = await generateChart(this.env, {
+            description,
+            kind,
+            filename,
+            requestUrl: this.env.PUBLIC_BASE_URL,
+          });
+          await recordUsage(this.env.DB, sub, 1, estimateTokens(description));
+          return ok(result);
+        } catch (e) {
+          if (e instanceof CapExceededError) return err(e.message);
+          return err(`generate_chart failed: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      },
+    );
+
+    this.server.tool(
+      "health_check",
+      "Probe every backing provider (Cerebras, Exa, E2B, OpenAI, OpenRouter) in parallel and " +
+        "report status + latency. Use as a pre-demo sanity check or when something's misbehaving. " +
+        "Reports 'ok' / 'degraded' / 'critical' overall, plus per-provider status.",
+      {},
+      async () => ok(await healthCheck(this.env)),
     );
 
     this.server.tool(
