@@ -1,0 +1,57 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cerebras-connector",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-06-01",
+  "compatibility_flags": ["nodejs_compat"],
+
+  "durable_objects": {
+    "bindings": [{ "name": "MCP_OBJECT", "class_name": "SafeAgentMCP" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SafeAgentMCP"] }],
+
+  // OAuth token/state storage.
+  // Fill "id" after: npx wrangler kv namespace create OAUTH_KV
+  "kv_namespaces": [
+    { "binding": "OAUTH_KV", "id": "REPLACE_WITH_YOUR_KV_ID" }
+  ],
+
+  // D1 SQLite for memory + usage tracking.
+  // Fill "database_id" after: npx wrangler d1 create cerebras-connector-db
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cerebras-connector-db",
+      "database_id": "REPLACE_WITH_YOUR_D1_ID"
+    }
+  ],
+
+  // Secrets (set via `wrangler secret put`):
+  //   CEREBRAS_API_KEY   — your Cerebras API key (required)
+  //   LOGIN_PASSWORD     — password for the MCP connector auth (required)
+  //   EXA_API_KEY        — Exa web search API key (optional, enables web_search)
+  //   OPENAI_API_KEY     — OpenAI API key (optional, enables benchmark_speed comparison)
+  "vars": {
+    // --- Cerebras ---
+    "CEREBRAS_BASE_URL": "https://api.cerebras.ai/v1",
+    "CEREBRAS_MODEL": "gemma-4-31b",
+    "CEREBRAS_REASONING_EFFORT": "none",
+    "SUB_AGENT_TIMEOUT_MS": "60000",
+    "SUB_AGENT_BATCH_CONCURRENCY": "5",
+
+    // --- per-tenant caps ---
+    "CAP_DAILY_CALLS": "1000",
+    "CAP_MONTHLY_CALLS": "10000",
+    "CAP_DAILY_TOKENS": "5000000",
+    "CAP_MONTHLY_TOKENS": "50000000",
+    "MAX_PROMPT_CHARS": "24000",
+    "MAX_BATCH_SIZE": "20",
+
+    // --- privacy ---
+    "EXPOSE_RAW_MEMORY": "true",
+    "GUARD_FAIL_CLOSED": "false",
+    "GUARD_ASK_LOCAL": "true"
+  },
+
+  "observability": { "enabled": true }
+}

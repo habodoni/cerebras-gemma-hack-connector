@@ -1,0 +1,11 @@
+# Local-dev secrets for `wrangler dev`. Copy to `.dev.vars` (gitignored) and fill in.
+# In production these are set with `npx wrangler secret put <NAME>` instead.
+
+# The single password you'll type when Claude asks you to sign in to the connector.
+LOGIN_PASSWORD=choose-a-strong-password
+
+# Your Cerebras API key (get from https://cloud.cerebras.ai)
+CEREBRAS_API_KEY=your-cerebras-api-key
+
+# Exa web search API key (optional, enables web_search tool)
+EXA_API_KEY=your-exa-api-key
