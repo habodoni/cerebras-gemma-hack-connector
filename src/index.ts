@@ -34,7 +34,7 @@ import { allTools, createToolExecutor } from "./web-search";
 import { benchmark } from "./benchmark";
 import { orchestrate, researchSwarm, debate, codeCrew, streamWithTTFT, SPECIALISTS } from "./orchestrator";
 import { executeCode, codeAgent } from "./code-exec";
-import { generateArtifact, saveArtifact } from "./artifacts";
+import { generateArtifact, saveArtifact, listArtifactFormats } from "./artifacts";
 
 type ToolResult = { content: Array<{ type: "text"; text: string }>; isError?: boolean };
 
@@ -452,12 +452,12 @@ export class SafeAgentMCP extends McpAgent<Env, Record<string, never>, Props> {
 
     this.server.tool(
       "generate_artifact",
-      "Generate a downloadable file artifact with Cerebras Gemma 4, optionally using E2B " +
-        "to run Python that produces text-like file content. If filename ends in .pptx, " +
-        "the connector creates a real PowerPoint file directly and returns a download link. " +
-        "Use this instead of long chat output " +
-        "for generated files, datasets, markdown reports, code files, CSV/JSON, or scripts. " +
-        "Returns a short download URL plus a preview.",
+      "Generate a downloadable file with Gemma 4 on Cerebras. Smart router by filename extension:\n" +
+        "  • .pptx / .docx / .xlsx → native OOXML builder (instant, no E2B)\n" +
+        "  • text-like (.md, .csv, .json, .html, .svg, .yaml, .xml, .py, .js, .ts, .sql, ...) → Gemma writes content directly\n" +
+        "  • binary (.pdf, .png, .jpg, .gif, .webp, .wav, .mp3, .zip, .tar, .gz, .mp4, .webm, .mov) → Gemma writes Python → E2B sandbox → base64 → real binary file\n" +
+        "Use this instead of pasting long output into chat. Returns a short download URL and a preview. " +
+        "Call list_artifact_formats to see the full supported list.",
       {
         prompt: z.string().describe("Description of the file to generate"),
         filename: z.string().describe("Filename to show on download, e.g. demo-plan.md or output.csv"),
@@ -482,6 +482,14 @@ export class SafeAgentMCP extends McpAgent<Env, Record<string, never>, Props> {
           return err(`generate_artifact failed: ${e instanceof Error ? e.message : String(e)}`);
         }
       },
+    );
+
+    this.server.tool(
+      "list_artifact_formats",
+      "List every file format `generate_artifact` can produce, grouped by how they're built " +
+        "(native fast path vs. E2B Python pipeline) with notes about limitations.",
+      {},
+      async () => ok(listArtifactFormats()),
     );
 
     this.server.tool(
