@@ -3,7 +3,7 @@
  *
  * Claude/ChatGPT connects over OAuth, then calls these tools:
  *   - multi-agent:  orchestrate, research_swarm, debate, code_crew, list_specialists
- *   - code exec:    execute_code, code_agent          (E2B sandbox)
+ *   - code exec:    execute_code, code_agent          (E2B SDK sandbox)
  *   - artifacts:    create_artifact, generate_artifact (downloadable files incl. PPTX)
  *   - delegate:     ask_cerebras, ask_cerebras_batch, stream_fast
  *   - search:       web_search                         (Gemma 4 searches via Exa)
@@ -34,8 +34,7 @@ import { allTools, createToolExecutor } from "./web-search";
 import { benchmark } from "./benchmark";
 import { orchestrate, researchSwarm, debate, codeCrew, streamWithTTFT, SPECIALISTS } from "./orchestrator";
 import { executeCode, codeAgent } from "./code-exec";
-import { generateArtifact, saveArtifact, listArtifactFormats, generateChart } from "./artifacts";
-import { healthCheck } from "./health-check";
+import { generateArtifact, saveArtifact } from "./artifacts";
 
 type ToolResult = { content: Array<{ type: "text"; text: string }>; isError?: boolean };
 
@@ -375,16 +374,15 @@ export class SafeAgentMCP extends McpAgent<Env, Record<string, never>, Props> {
       },
     );
 
-    // ---- Code execution (E2B sandbox) -----------------------------------------
+    // ---- Code execution (E2B SDK sandbox) -------------------------------------
 
     this.server.tool(
       "execute_code",
-      "Run code in an isolated E2B sandbox and get stdout/stderr back. Python is the " +
-        "default; pass language='bash' for shell commands. Sandbox is ephemeral and torn " +
-        "down after each call. Use for: verifying calculations, running data transformations, " +
-        "testing code snippets, or checking outputs before reporting them.",
+      "Run Python or bash in an isolated E2B sandbox using the official E2B SDK. " +
+        "Use for real execution: calculations, transformations, snippets, or generating " +
+        "intermediate files. Returns stdout, stderr, exit code, and timing.",
       {
-        code: z.string().describe("The code to execute"),
+        code: z.string().describe("Python or bash source code to execute"),
         language: z.enum(["python", "bash"]).optional().describe("Language (default: python)"),
       },
       async ({ code, language }) => {
@@ -396,17 +394,16 @@ export class SafeAgentMCP extends McpAgent<Env, Record<string, never>, Props> {
           return ok(result);
         } catch (e) {
           if (e instanceof CapExceededError) return err(e.message);
-          return err(`execute_code failed: ${String(e)}`);
+          return err(`execute_code failed: ${e instanceof Error ? e.message : String(e)}`);
         }
       },
     );
 
     this.server.tool(
       "code_agent",
-      "An autonomous coding agent: Gemma 4 writes code, runs it in an E2B sandbox, sees " +
-        "the actual output, and iterates if the result is wrong. Returns the working code, " +
-        "every iteration the agent tried, and the verified output. Powered by Cerebras for " +
-        "near-instant write-run-debug loops.",
+      "Autonomous code agent: Gemma 4 writes code, runs it in E2B through execute_code, " +
+        "observes real output, and reports the verified result. Useful for calculations, " +
+        "data transformations, and quick code checks.",
       {
         task: z.string().describe("The coding task or question to solve"),
         max_iterations: z.number().int().min(1).max(5).optional().describe("Max debug iterations (1-5, default 3)"),
@@ -420,7 +417,7 @@ export class SafeAgentMCP extends McpAgent<Env, Record<string, never>, Props> {
           return ok(result);
         } catch (e) {
           if (e instanceof CapExceededError) return err(e.message);
-          return err(`code_agent failed: ${String(e)}`);
+          return err(`code_agent failed: ${e instanceof Error ? e.message : String(e)}`);
         }
       },
     );
@@ -453,19 +450,17 @@ export class SafeAgentMCP extends McpAgent<Env, Record<string, never>, Props> {
 
     this.server.tool(
       "generate_artifact",
-      "Generate a downloadable file with Gemma 4 on Cerebras. Smart router by filename extension:\n" +
-        "  • .pptx / .docx / .xlsx → native OOXML builder (instant, no E2B)\n" +
-        "  • text-like (.md, .csv, .json, .html, .svg, .yaml, .xml, .py, .js, .ts, .sql, ...) → Gemma writes content directly\n" +
-        "  • binary (.pdf, .png, .jpg, .gif, .webp, .wav, .mp3, .zip, .tar, .gz, .mp4, .webm, .mov) → Gemma writes Python → E2B sandbox → base64 → real binary file\n" +
-        "Use this instead of pasting long output into chat. Returns a short download URL and a preview. " +
-        "Call list_artifact_formats to see the full supported list.",
+      "Generate a downloadable artifact with Gemma 4 on Cerebras. Best supported formats: " +
+        "text/markdown/CSV/JSON/code files, real .pptx PowerPoint files, and E2B-generated " +
+        "binary artifacts for .png, .jpg, .gif, .webp, .svg, .pdf, and .zip. If filename " +
+        "ends in .pptx, the connector builds PowerPoint directly. For image/GIF/PDF/ZIP, " +
+        "Gemma writes Python, E2B runs it, and the Worker returns a download link.",
       {
         prompt: z.string().describe("Description of the file to generate"),
         filename: z.string().describe("Filename to show on download, e.g. demo-plan.md or output.csv"),
         mime_type: z.string().optional().describe("MIME type, e.g. text/csv; charset=utf-8"),
-        use_e2b: z.boolean().optional().describe("Use E2B Python execution to generate the file content"),
       },
-      async ({ prompt, filename, mime_type, use_e2b }) => {
+      async ({ prompt, filename, mime_type }) => {
         const sub = this.tenantId();
         try {
           await assertWithinCaps(this.env, this.env.DB, sub, prompt.length);
@@ -473,7 +468,6 @@ export class SafeAgentMCP extends McpAgent<Env, Record<string, never>, Props> {
             prompt,
             filename,
             mimeType: mime_type,
-            useE2B: use_e2b === true,
             requestUrl: this.env.PUBLIC_BASE_URL,
           });
           await recordUsage(this.env.DB, sub, 1, estimateTokens(prompt, undefined, result.preview));
@@ -483,54 +477,6 @@ export class SafeAgentMCP extends McpAgent<Env, Record<string, never>, Props> {
           return err(`generate_artifact failed: ${e instanceof Error ? e.message : String(e)}`);
         }
       },
-    );
-
-    this.server.tool(
-      "generate_chart",
-      "Generate a real chart image with Gemma 4 + matplotlib via E2B. Pass a description of " +
-        "the chart and (optionally) a kind. Returns a download URL for the rendered PNG/SVG/PDF. " +
-        "Perfect for data visualizations, dashboards, demo screenshots. Examples: " +
-        "'bar chart of Q1-Q4 revenue 120, 150, 175, 210', 'scatter of GDP vs life expectancy for 20 countries'.",
-      {
-        description: z.string().describe("Plain-English description of the chart and the data"),
-        kind: z.enum(["bar", "line", "scatter", "pie", "histogram", "box", "heatmap", "area", "auto"]).optional()
-          .describe("Chart type (default: auto — Gemma picks)"),
-        filename: z.string().optional().describe("Output filename, e.g. revenue.png (default: chart.png)"),
-      },
-      async ({ description, kind, filename }) => {
-        const sub = this.tenantId();
-        try {
-          await assertWithinCaps(this.env, this.env.DB, sub, description.length);
-          const result = await generateChart(this.env, {
-            description,
-            kind,
-            filename,
-            requestUrl: this.env.PUBLIC_BASE_URL,
-          });
-          await recordUsage(this.env.DB, sub, 1, estimateTokens(description));
-          return ok(result);
-        } catch (e) {
-          if (e instanceof CapExceededError) return err(e.message);
-          return err(`generate_chart failed: ${e instanceof Error ? e.message : String(e)}`);
-        }
-      },
-    );
-
-    this.server.tool(
-      "health_check",
-      "Probe every backing provider (Cerebras, Exa, E2B, OpenAI, OpenRouter) in parallel and " +
-        "report status + latency. Use as a pre-demo sanity check or when something's misbehaving. " +
-        "Reports 'ok' / 'degraded' / 'critical' overall, plus per-provider status.",
-      {},
-      async () => ok(await healthCheck(this.env)),
-    );
-
-    this.server.tool(
-      "list_artifact_formats",
-      "List every file format `generate_artifact` can produce, grouped by how they're built " +
-        "(native fast path vs. E2B Python pipeline) with notes about limitations.",
-      {},
-      async () => ok(listArtifactFormats()),
     );
 
     this.server.tool(
